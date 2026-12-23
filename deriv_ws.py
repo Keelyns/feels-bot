@@ -1,8 +1,4 @@
-"""Récupération des bougies Deriv via WebSocket (multi-cluster, avec retry).
-
-Depuis GitHub Actions, le réseau atteint Deriv sans problème. Le code essaie
-plusieurs clusters car leur disponibilité varie.
-"""
+"""Récupération des bougies Deriv via WebSocket (multi-cluster, headers navigateur)."""
 import asyncio, json
 import websockets
 
@@ -12,20 +8,39 @@ CLUSTERS = [
     "wss://red.derivws.com/websockets/v3?app_id=%d" % APP_ID,
     "wss://green.derivws.com/websockets/v3?app_id=%d" % APP_ID,
     "wss://blue.derivws.com/websockets/v3?app_id=%d" % APP_ID,
+    "wss://ws.binaryws.com/websockets/v3?app_id=%d" % APP_ID,
 ]
+HEADERS = {
+    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                   "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"),
+    "Origin": "https://app.deriv.com",
+}
+
+
+async def _try_connect(url):
+    for kw in ({"additional_headers": HEADERS}, {"extra_headers": HEADERS}, {}):
+        try:
+            ws = await websockets.connect(url, open_timeout=15, close_timeout=5,
+                                          max_size=None, **kw)
+            await ws.send(json.dumps({"ping": 1}))
+            await asyncio.wait_for(ws.recv(), timeout=10)
+            return ws
+        except TypeError:
+            continue
+        except Exception:
+            return None
+    return None
 
 
 async def _connect():
     last = None
-    for url in CLUSTERS:
-        try:
-            ws = await websockets.connect(url, open_timeout=15, close_timeout=5, max_size=None)
-            await ws.send(json.dumps({"ping": 1}))
-            await asyncio.wait_for(ws.recv(), timeout=10)
-            return ws
-        except Exception as e:
-            last = e
-    raise ConnectionError(f"Aucun cluster Deriv joignable : {last!r}")
+    for attempt in range(2):
+        for url in CLUSTERS:
+            ws = await _try_connect(url)
+            if ws is not None:
+                return ws
+        await asyncio.sleep(1.0)
+    raise ConnectionError("Aucun cluster Deriv joignable")
 
 
 async def _fetch(symbol, granularity, count):
@@ -41,11 +56,10 @@ async def _fetch(symbol, granularity, count):
                 await asyncio.sleep(1.5 * (attempt + 1))
                 continue
             return resp.get("candles", [])
-        raise RuntimeError(f"{symbol}: échec après retries")
+        raise RuntimeError(f"{symbol}: echec apres retries")
     finally:
         await ws.close()
 
 
 def fetch_candles(symbol, granularity, count):
-    """Retourne une liste de bougies {epoch, open, high, low, close}."""
     return asyncio.run(_fetch(symbol, granularity, count))
