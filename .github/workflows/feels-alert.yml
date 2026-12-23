@@ -22,6 +22,12 @@ jobs:
           python-version: "3.11"
       - name: Installer les dependances
         run: pip install -r requirements.txt
+      - name: Ping de test (lancement manuel seulement)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: |
+          curl -s -H "Title: Test FEELS bot" -H "Priority: max" -H "Tags: white_check_mark" -d "Ton bot FEELS fonctionne. Ceci est un test manuel." "https://ntfy.sh/$NTFY_TOPIC" && echo "ping envoye"
       - name: Lancer le bot
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
